@@ -19,17 +19,23 @@ export function useHistoryPage(active: boolean, revision: number) {
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [summaryError, setSummaryError] = useState<unknown>(null);
   const [readRevision, setReadRevision] = useState(0);
+  const loadPage = useCallback(async (isCurrent: () => boolean) => {
+    const result = await api({ type: "sessions_page", limit: 30, offset: sessionOffset, ...(sessionFilter === "all" ? {} : { filter: sessionFilter }) });
+    if (isCurrent()) {
+      setSessionPage(result);
+      setSessionOffset(result.offset);
+    }
+  }, [sessionOffset, sessionFilter]);
   useEffect(() => {
     if (!active) return;
     let current = true;
     setSummaryLoading(true);
     setSummaryError(null);
-    void api({ type: "sessions_page", limit: 30, offset: sessionOffset, ...(sessionFilter === "all" ? {} : { filter: sessionFilter }) })
-      .then(result => { if (current) { setSessionPage(result); setSessionOffset(result.offset); } })
+    void loadPage(() => current)
       .catch(error => { if (current) setSummaryError(error); })
       .finally(() => { if (current) setSummaryLoading(false); });
     return () => { current = false; };
-  }, [active, sessionOffset, revision, readRevision, sessionFilter]);
+  }, [active, loadPage, revision, readRevision]);
   const hasTimedSession = sessionPage.items.some(session => session.deadlineAt != null && session.finishedAt == null && session.submittedAt == null);
   useEffect(() => {
     if (!active || !hasTimedSession) return;
@@ -37,14 +43,13 @@ export function useHistoryPage(active: boolean, revision: number) {
     const refreshClock = () => {
       if (loading) return;
       loading = true;
-      void api({ type: "sessions_page", limit: 30, offset: sessionOffset, ...(sessionFilter === "all" ? {} : { filter: sessionFilter }) })
-        .then(result => { if (current) { setSessionPage(result); setSessionOffset(result.offset); } })
+      void loadPage(() => current)
         .catch(() => {}).finally(() => { loading = false; });
     };
     const timer = window.setInterval(refreshClock, 3000);
     window.addEventListener("focus", refreshClock);
     return () => { current = false; window.clearInterval(timer); window.removeEventListener("focus", refreshClock); };
-  }, [active, hasTimedSession, sessionOffset, sessionFilter]);
+  }, [active, hasTimedSession, loadPage]);
   const refresh = useCallback(() => { setReadRevision(value => value + 1); }, []);
   const setFilter = useCallback((value: SessionFilter) => { setSessionFilter(value); setSessionOffset(0); }, []);
   return { sessionPage, sessionOffset, setSessionOffset, sessionFilter, setFilter, summaryLoading, summaryError, refresh };
