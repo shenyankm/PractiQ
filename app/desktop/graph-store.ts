@@ -1,11 +1,9 @@
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { BaseStore, validateNamespace, type Item, type ListNamespacesOperation, type Operation, type OperationResults, type PutOperation, type SearchOperation } from "@langchain/langgraph-checkpoint";
 import { transaction } from "./database.js";
 import { parseJson } from "./document-contract.js";
 import { invariant } from "./errors.js";
-import { regularFileExists, syncDirectory } from "./filesystem.js";
+import { openExecutionDatabase } from "./execution-database.js";
 import { canonical } from "./questions.js";
 
 const VALUE_LIMIT = 32 * 1024 * 1024, RESULT_LIMIT = 64 * 1024 * 1024;
@@ -52,15 +50,8 @@ export class SqliteStore extends BaseStore {
   readonly db: DatabaseSync;
   private closed = false;
   constructor(directory: string) {
-    super(); mkdirSync(directory, { recursive: true, mode: 0o700 }); const path = join(directory, "ai-store-v1.sqlite"), expected = new DatabaseSync(":memory:"); expected.exec(schema);
-    const definitions = (db: DatabaseSync) => canonical(db.prepare("SELECT type,name,sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY name").all());
-    const validate = (db: DatabaseSync) => invariant(db.prepare("PRAGMA user_version").get()?.user_version === 1 && definitions(db) === definitions(expected), "LOCAL_BACKUP_SCHEMA_UNSUPPORTED", "Unsupported LangGraph.js Store database; existing data remains unchanged");
-    try {
-      if (regularFileExists(path)) { const candidate = new DatabaseSync(path, { readOnly: true }); try { candidate.exec("PRAGMA trusted_schema=OFF"); if (candidate.prepare("PRAGMA user_version").get()?.user_version !== 0 || candidate.prepare("SELECT COUNT(*) AS n FROM sqlite_master").get()?.n !== 0) validate(candidate); } finally { candidate.close(); } }
-      this.db = new DatabaseSync(path);
-      try { this.db.exec("PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=5000"); if (this.db.prepare("PRAGMA user_version").get()?.user_version === 0) { invariant(this.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master").get()?.n === 0, "LOCAL_BACKUP_SCHEMA_UNSUPPORTED", "Cannot initialize a nonempty Store"); transaction(this.db, () => this.db.exec(schema)); } validate(this.db); this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL"); syncDirectory(directory); }
-      catch (error) { this.db.close(); throw error; }
-    } finally { expected.close(); }
+    super();
+    this.db = openExecutionDatabase(directory, { file: "ai-store-v1.sqlite", schema, name: "LangGraph.js Store database", initName: "Store" });
   }
   override start(): void { invariant(!this.closed, "EXECUTION_STORE_UNAVAILABLE", "Reopen the execution Store before use"); }
   override stop(): void { if (!this.closed) { this.db.close(); this.closed = true; } }

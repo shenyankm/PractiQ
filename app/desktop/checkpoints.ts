@@ -1,9 +1,7 @@
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { BaseCheckpointSaver, compareWritesSortKeys, WRITES_IDX_MAP, writesSortKey, type Checkpoint, type CheckpointListOptions, type CheckpointMetadata, type CheckpointTuple, type PendingWrite, type SerializerProtocol } from "@langchain/langgraph-checkpoint";
 import { invariant } from "./errors.js";
-import { regularFileExists, syncDirectory } from "./filesystem.js";
+import { openExecutionDatabase } from "./execution-database.js";
 import { transaction } from "./database.js";
 import { canonical } from "./questions.js";
 
@@ -59,23 +57,8 @@ function keys(config: Config): [string, string] { return [identity(config.config
 export class SqliteCheckpoints extends BaseCheckpointSaver {
   readonly db: DatabaseSync;
   constructor(directory: string) {
-    super(new CheckpointJson()); mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const path = join(directory, "ai-checkpoints-v1.sqlite"), expected = new DatabaseSync(":memory:"); expected.exec(schema);
-    const definitions = (db: DatabaseSync) => JSON.stringify(db.prepare("SELECT type,name,sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY name").all());
-    const validate = (db: DatabaseSync) => invariant(db.prepare("PRAGMA user_version").get()?.user_version === 1 && definitions(db) === definitions(expected), "LOCAL_BACKUP_SCHEMA_UNSUPPORTED", "Unsupported checkpoint database; existing data remains unchanged");
-    try {
-      if (regularFileExists(path)) {
-        const candidate = new DatabaseSync(path, { readOnly: true });
-        try { candidate.exec("PRAGMA trusted_schema=OFF"); if (candidate.prepare("PRAGMA user_version").get()?.user_version !== 0 || candidate.prepare("SELECT count(*) AS count FROM sqlite_master").get()?.count !== 0) validate(candidate); }
-        finally { candidate.close(); }
-      }
-      this.db = new DatabaseSync(path);
-      try {
-        this.db.exec("PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=5000");
-        if (this.db.prepare("PRAGMA user_version").get()?.user_version === 0) { invariant(this.db.prepare("SELECT count(*) AS count FROM sqlite_master").get()?.count === 0, "LOCAL_BACKUP_SCHEMA_UNSUPPORTED", "Cannot initialize a nonempty checkpoint database"); transaction(this.db, () => this.db.exec(schema)); }
-        validate(this.db); this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL"); syncDirectory(directory);
-      } catch (error) { this.db.close(); throw error; }
-    } finally { expected.close(); }
+    super(new CheckpointJson());
+    this.db = openExecutionDatabase(directory, { file: "ai-checkpoints-v1.sqlite", schema, name: "checkpoint database" });
   }
   close(): void { this.db.close(); }
   private async decode(value: unknown): Promise<unknown> { invariant(value instanceof Uint8Array, "LOCAL_RESPONSE_INVALID", "Invalid checkpoint storage class"); return this.serde.loadsTyped("practiq-json-v1", value); }
