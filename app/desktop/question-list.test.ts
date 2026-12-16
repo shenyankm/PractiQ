@@ -35,6 +35,18 @@ it("keeps stable root pagination and group-aware statistics", () => {
   expect(() => queryQuestions(store.db, { ...query, mode: "reading,reading" })).toThrow("Invalid question type");
 });
 
+it("clamps after filtering and keeps statistics independent of the requested page", () => {
+  const { store, query } = setup();
+  const last = { limit: 2, offset: 999 };
+  const sql = queryQuestions(store.db, query, last) as QuestionPage;
+  const full = queryQuestions(store.db, query, last, true) as QuestionPage;
+  expect(full).toMatchObject({ ...sql, stats: { count: 4 } });
+  expect(queryQuestions(store.db, { ...query, search: "keyword" }, last)).toMatchObject({ total: 1, offset: 0, items: [{ id: "last" }] });
+  expect(queryQuestions(store.db, { ...query, filter: "favorite" }, last)).toMatchObject({ total: 0, offset: 0, items: [] });
+  expect(() => queryQuestions(store.db, query, { limit: 0, offset: 0 }, true)).toThrow("Invalid pagination");
+  expect(() => store.banksPage(101, 0)).toThrow("Invalid pagination");
+});
+
 it("searches content and supplied answers without matching unrelated schema metadata", () => {
   const { store, query } = setup();
   const ids = (search: string) => (queryQuestions(store.db, { ...query, search }, { limit: 10, offset: 0 }) as QuestionPage).items.map(item => item.id);
