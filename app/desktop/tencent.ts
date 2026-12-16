@@ -1,3 +1,4 @@
+import { officeSource, SOURCE_FORMATS } from "../../shared/source-formats.js";
 import { createHmac } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { AiDatabase } from "./ai-database.js";
@@ -18,7 +19,8 @@ export const TENCENT_RESULT_LIMIT = 100 * 1024 * 1024;
 export const TENCENT_BASE64_LIMIT = 8 * 1024 * 1024;
 export const FILE_TYPES = { pdf: 1, doc: 2, docx: 2, ppt: 3, pptx: 3, xls: 4, xlsx: 4, markdown: 5, text: 6, image: 7 };
 export type TencentSource = keyof typeof FILE_TYPES;
-const SOURCE_MIME: Record<TencentSource, string> = { pdf: "application/pdf", doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ppt: "application/vnd.ms-powerpoint", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", markdown: "text/markdown", text: "text/plain", image: "image/png" };
+const defaultMediaType = (type: TencentSource) =>
+  SOURCE_FORMATS[type === "text" ? "txt" : type === "markdown" ? "md" : type === "image" ? "png" : type].mediaType;
 export const tencentInputLimit = (type: TencentSource, cos: boolean): number => Math.min((["text", "markdown", "xls", "xlsx"].includes(type) ? 10 : type === "image" ? 30 : 150) * 1024 * 1024, cos ? 150 * 1024 * 1024 : TENCENT_BASE64_LIMIT);
 type Credentials = Pick<AiSnapshot["secrets"], "tencentSecretId" | "tencentSecretKey">;
 export function tencentHeaders(action: string, payload: string, credentials: Credentials, timestamp: number): Record<string, string> {
@@ -95,7 +97,7 @@ export class TencentClient {
     signal = guardDocumentCall(taskId, signal, config);
     invariant(Object.hasOwn(FILE_TYPES, source.type) && source.bytes.length > 0 && source.bytes.length <= tencentInputLimit(source.type, config.preferences.tencentCos.enabled) && hash(source.bytes) === source.sha256, "TENCENT_SOURCE_TOO_LARGE", "Split and verify the source before Tencent submission");
     invariant(config.secrets.tencentSecretId && config.secrets.tencentSecretKey, "TENCENT_NOT_CONFIGURED", "Configure Tencent credentials in Settings");
-    invariant(source.maxPages === undefined || Number.isSafeInteger(source.maxPages) && source.maxPages > 0 && source.maxPages <= 300 && ["doc", "docx", "ppt", "pptx", "xls", "xlsx"].includes(source.type), "TENCENT_SOURCE_TOO_LARGE", "Invalid Office recognition page limit");
+    invariant(source.maxPages === undefined || Number.isSafeInteger(source.maxPages) && source.maxPages > 0 && source.maxPages <= 300 && officeSource(source.type), "TENCENT_SOURCE_TOO_LARGE", "Invalid Office recognition page limit");
     const jobs = object(object(this.database.state(taskId)).tencentJobs), previous = object(jobs[key]), callKey = `tencent:${key}`, resultType = ["text", "markdown"].includes(source.type) ? 2 : 9;
     const cos = config.preferences.tencentCos;
     if (Object.keys(previous).length) {
@@ -118,7 +120,7 @@ export class TencentClient {
       const staging = previous.staging ? validateStaging(previous.staging, config, taskId, key, source.sha256) : stagingObject(config, taskId, key, source.sha256);
       invariant(!staging.deleted, "TENCENT_COS_CONFLICT", "Deleted staging cannot authorize a new submission");
       this.updateJob(taskId, key, { sourceSha256: source.sha256, resultType, staging, status: "STAGING" });
-      await this.staging.upload(staging, source.bytes, source.mediaType ?? SOURCE_MIME[source.type], config, signal);
+      await this.staging.upload(staging, source.bytes, source.mediaType ?? defaultMediaType(source.type), config, signal);
       signal = guardDocumentCall(taskId, signal, config); signal?.throwIfAborted(); transport = { FileUrl: sourceUrl(staging, config) };
     } else transport = { FileBase64: Buffer.from(source.bytes).toString("base64") };
     const cost = this.costs ? this.costs.policy(config.preferences.cost, true) : costSettings(config.preferences.cost);
@@ -129,7 +131,7 @@ export class TencentClient {
     invariant(!this.database.receipt(taskId, callKey), "TENCENT_SUBMISSION_UNKNOWN", "A concurrent submission already has a durable receipt");
     this.updateJob(taskId, key, { sourceSha256: source.sha256, resultType, status: "SUBMITTING" }, cos.enabled ? { status: "STAGING" } : {}); this.database.claim(taskId, callKey, target);
     try {
-      const result = await this.request("SubmitMultimodalDocParseJob", { FileType: FILE_TYPES[source.type], ResultType: resultType, EnableSubImg: resultType === 9, TaskType: 0, ...(["doc", "docx", "ppt", "pptx", "xls", "xlsx"].includes(source.type) ? { FileEndPageNumber: source.maxPages ?? 300 } : {}), ...transport }, config, signal);
+      const result = await this.request("SubmitMultimodalDocParseJob", { FileType: FILE_TYPES[source.type], ResultType: resultType, EnableSubImg: resultType === 9, TaskType: 0, ...(officeSource(source.type) ? { FileEndPageNumber: source.maxPages ?? 300 } : {}), ...transport }, config, signal);
       const id = diagnostic(result.TaskId); invariant(id, "TENCENT_SUBMISSION_UNKNOWN", "Tencent returned no valid task ID; submission outcome is unknown");
       const record = { taskId: id, requestId: diagnostic(result.RequestId) };
       this.database.finish(taskId, callKey, "succeeded", record, null); this.updateJob(taskId, key, { ...record, sourceSha256: source.sha256, resultType, status: "Created" }); return id;

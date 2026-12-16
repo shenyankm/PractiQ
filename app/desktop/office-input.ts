@@ -1,3 +1,4 @@
+import { officeSource } from "../../shared/source-formats.js";
 import { AppError, invariant } from "./errors.js";
 import { BoundedZip } from "./zip.js";
 
@@ -38,7 +39,7 @@ export function validateCompound(data: Buffer, family: "writer" | "impress" | "c
   } catch { throw new AppError("OFFICE_INPUT_INVALID", "Office container does not match its declared source type"); }
 }
 export async function validateOfficeInput(path: string, bytes: Buffer, type: string): Promise<void> {
-  if (!["doc", "docx", "ppt", "pptx", "xls", "xlsx"].includes(type)) return;
+  if (!officeSource(type)) return;
   const family = type.startsWith("doc") ? "writer" : type.startsWith("ppt") ? "impress" : "calc";
   if (["doc", "ppt", "xls"].includes(type)) { validateCompound(bytes, family); return; }
   let archive: BoundedZip | undefined;

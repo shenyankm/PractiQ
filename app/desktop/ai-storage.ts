@@ -1,3 +1,4 @@
+import { formatForExtension, officeSource, SOURCE_FORMATS } from "../../shared/source-formats.js";
 import { randomUUID } from "node:crypto";
 import { linkSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -9,13 +10,10 @@ import { readBounded, regularFileExists, syncDirectory, writeNewFile } from "./f
 import { validateOfficeInput } from "./office-input.js";
 
 export const SOURCE_LIMIT = 150 * 1024 * 1024, OFFICE_LIMIT = 25 * 1024 * 1024, ARTIFACT_LIMIT = 100 * 1024 * 1024;
-export const SOURCE_FORMATS = {
-  pdf: { sourceType: "pdf", mediaType: "application/pdf" }, txt: { sourceType: "text", mediaType: "text/plain" }, md: { sourceType: "markdown", mediaType: "text/markdown" }, png: { sourceType: "image", mediaType: "image/png" }, jpg: { sourceType: "image", mediaType: "image/jpeg" }, jpeg: { sourceType: "image", mediaType: "image/jpeg" },
-  doc: { sourceType: "doc", mediaType: "application/msword" }, docx: { sourceType: "docx", mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }, ppt: { sourceType: "ppt", mediaType: "application/vnd.ms-powerpoint" }, pptx: { sourceType: "pptx", mediaType: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }, xls: { sourceType: "xls", mediaType: "application/vnd.ms-excel" }, xlsx: { sourceType: "xlsx", mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
-} as const;
+export { SOURCE_FORMATS };
 export function sourceFileName(value: unknown): asserts value is string { invariant(typeof value === "string" && [...value].length >= 1 && [...value].length <= 255 && !value.startsWith(".") && !/[\\/\p{Cc}]/u.test(value), "CLOUD_FILENAME_INVALID", "Invalid source filename"); }
-export function sourceFormat(name: string) { sourceFileName(name); const extension = name.split(".").at(-1)!.toLowerCase(); invariant(Object.hasOwn(SOURCE_FORMATS, extension), "UNSUPPORTED_FILE", "Choose a supported source document"); return SOURCE_FORMATS[extension as keyof typeof SOURCE_FORMATS]; }
-export const sourceLimit = (type: string) => ["doc", "docx", "ppt", "pptx", "xls", "xlsx"].includes(type) ? OFFICE_LIMIT : SOURCE_LIMIT;
+export function sourceFormat(name: string) { sourceFileName(name); const format = formatForExtension(name.split(".").at(-1)!.toLowerCase()); invariant(format, "UNSUPPORTED_FILE", "Choose a supported source document"); return format; }
+export const sourceLimit = (type: string) => officeSource(type) ? OFFICE_LIMIT : SOURCE_LIMIT;
 export const sourceKey = (type: string, digest: string) => `practiq-agent/sources/${digest}/source.${type === "text" ? "txt" : type === "markdown" ? "md" : type}`;
 const suffix = (media: string): string => ({ "image/png": "png", "image/jpeg": "jpg", "text/plain": "txt", "application/json": "json" })[media] ?? "bin";
 const artifactMedia: string[] = [...new Set(["application/json", "application/zip", "audio/mpeg", "audio/mp4", "audio/aac", "audio/wav", ...Object.values(SOURCE_FORMATS).map(format => format.mediaType)])];

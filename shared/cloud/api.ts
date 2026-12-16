@@ -1,3 +1,4 @@
+import { formatForExtension, officeSource, SOURCE_FORMATS } from "../source-formats";
 import { t } from "./i18n";
 import { storageScope, storageKey } from "./serviceStorage";
 import type { ArtifactReference, DocumentCorrections, DocumentCorrectionSave, DocumentReference, DocumentSourceType, DocumentTaskControl, DocumentTaskCreate, DocumentTaskDetail, DocumentTaskHead, DocumentTaskList, DocumentTaskReceipt, DocumentTaskReparse, DocumentTaskReview, DocumentReparseSelection, DocumentAnswerMatches, DocumentAnswerProposal, DocumentAnswerSource, DocumentUploadResponse, ImportCapabilities, ImportSettingsSnapshot } from "./contracts.generated";
@@ -26,31 +27,16 @@ const DELETE_INTENTS = "practiq-delete-intents-v1";
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 export const MAX_FILES = 10;
 export const MAX_BANK_ZIP_BYTES = 300 * MIB;
-const formats: Record<string, { sourceType: SourceType; mediaType: string }> = {
-  pdf: { sourceType: "pdf", mediaType: "application/pdf" },
-  txt: { sourceType: "text", mediaType: "text/plain" },
-  md: { sourceType: "markdown", mediaType: "text/markdown" },
-  png: { sourceType: "image", mediaType: "image/png" },
-  jpg: { sourceType: "image", mediaType: "image/jpeg" },
-  jpeg: { sourceType: "image", mediaType: "image/jpeg" },
-  doc: { sourceType: "doc", mediaType: "application/msword" },
-  docx: { sourceType: "docx", mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
-  ppt: { sourceType: "ppt", mediaType: "application/vnd.ms-powerpoint" },
-  pptx: { sourceType: "pptx", mediaType: "application/vnd.openxmlformats-officedocument.presentationml.presentation" },
-  xls: { sourceType: "xls", mediaType: "application/vnd.ms-excel" },
-  xlsx: { sourceType: "xlsx", mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
-};
 
 export class ApiError extends Error {
   constructor(message: string, public readonly code = "CLIENT_ERROR", public readonly status = 0) { super(message); }
 }
-export const isOffice = (source: SourceType) => ["doc", "docx", "ppt", "pptx", "xls", "xlsx"].includes(source);
 export function sourceLimit(capabilities: Capabilities, source?: SourceType) {
-  const limit = source && isOffice(source) ? Math.min(capabilities.sourceMaxBytes, capabilities.officeSourceMaxBytes ?? capabilities.sourceMaxBytes) : capabilities.sourceMaxBytes;
+  const limit = source && officeSource(source) ? Math.min(capabilities.sourceMaxBytes, capabilities.officeSourceMaxBytes ?? capabilities.sourceMaxBytes) : capabilities.sourceMaxBytes;
   return nativeBridge()?.documents && (source === "xls" || source === "xlsx") ? Math.min(limit, 10 * MIB) : limit;
 }
 export function fileFormat(file: SourceFile) {
-  const format = formats[file.name.trim().split(".").at(-1)?.toLowerCase() || ""];
+  const format = formatForExtension(file.name.trim().split(".").at(-1)?.toLowerCase() || "");
   if (!format || file.name.length > 255) throw new ApiError(t("请选择支持的文档格式，文件名最多 255 个字符。"), "UNSUPPORTED_FILE");
   return format;
 }
@@ -59,7 +45,7 @@ export function validateFiles(files: SourceFile[], capabilities: Capabilities) {
   for (const file of files) {
     const format = fileFormat(file);
     if (!capabilities.sourceTypes.includes(format.sourceType)) throw new ApiError(t("服务暂不支持 {0} 的格式。", file.name), "UNSUPPORTED_FILE");
-    if (file.size > sourceLimit(capabilities, format.sourceType) && nativeBridge()?.documents && isOffice(format.sourceType)) throw new ApiError(t("{0} 超过当前大小限制，请先导出为 PDF 后导入。", file.name), "DOCUMENT_TOO_LARGE");
+    if (file.size > sourceLimit(capabilities, format.sourceType) && nativeBridge()?.documents && officeSource(format.sourceType)) throw new ApiError(t("{0} 超过当前大小限制，请先导出为 PDF 后导入。", file.name), "DOCUMENT_TOO_LARGE");
     if (!file.size || file.size > sourceLimit(capabilities, format.sourceType)) throw new ApiError(t("{0} 为空或超过单文件大小限制。", file.name), "DOCUMENT_TOO_LARGE");
   }
 }
@@ -343,7 +329,7 @@ export class Client {
           && typeof document.fileName === "string" && document.fileName.length > 0 && document.fileName.length <= 255
           && typeof document.sha256 === "string" && /^[a-f0-9]{64}$/.test(document.sha256)
           && Number.isSafeInteger(document.sizeBytes) && document.sizeBytes > 0
-          && Object.values(formats).some(format => format.sourceType === document.sourceType && format.mediaType === document.mediaType)
+          && Object.values(SOURCE_FORMATS).some(format => format.sourceType === document.sourceType && format.mediaType === document.mediaType)
           && document.objectKey === `practiq-agent/sources/${document.sha256}/source.${document.sourceType === "text" ? "txt" : document.sourceType === "markdown" ? "md" : document.sourceType}`;
       }) || new Set(records.map(record => record.requestId)).size !== records.length) throw new Error();
       return records;
@@ -512,7 +498,7 @@ export class Client {
     return this.artifact(reference, threadId, 25 * MIB, signal);
   }
   source(reference: DocumentReference, threadId: string) {
-    if (!Object.values(formats).some(format => format.sourceType === reference.sourceType && format.mediaType === reference.mediaType) && !(reference.sourceType === "csv" && reference.mediaType === "text/csv") && !(reference.sourceType === "markdown" && reference.mediaType === "text/plain")) return Promise.reject(new ApiError(t("原文件类型无效。"), "INVALID_REFERENCE"));
+    if (!Object.values(SOURCE_FORMATS).some(format => format.sourceType === reference.sourceType && format.mediaType === reference.mediaType) && !(reference.sourceType === "csv" && reference.mediaType === "text/csv") && !(reference.sourceType === "markdown" && reference.mediaType === "text/plain")) return Promise.reject(new ApiError(t("原文件类型无效。"), "INVALID_REFERENCE"));
     const { objectKey, sha256, sizeBytes, mediaType } = reference;
     return this.artifact({ objectKey, sha256, sizeBytes, mediaType }, threadId, (this.native?.documents ? 150 : 50) * MIB);
   }

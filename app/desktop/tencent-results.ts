@@ -1,3 +1,4 @@
+import { officeSource } from "../../shared/source-formats.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ArtifactReference, DocumentReference } from "../src/contracts.generated.js";
 import { AiStorage } from "./ai-storage.js";
@@ -19,7 +20,7 @@ export class TencentResults {
     const parent = String(this.client.database.db.prepare("SELECT source_digest FROM ai_tasks WHERE id=?").get(taskId)?.source_digest ?? "");
     invariant(/^[a-f0-9]{64}$/.test(parent), "TENCENT_JOB_CONFLICT", "Tencent work requires its original document task");
     const bytes = "sourceType" in reference ? this.storage.source(reference) : this.storage.artifact(reference), resultType = ["text", "markdown"].includes(options.sourceType) ? 2 : 9;
-    const source = { sha256: reference.sha256, type: options.sourceType, bytes, mediaType: reference.mediaType, estimatedPages: options.pageCount, ...(["doc", "docx", "ppt", "pptx", "xls", "xlsx"].includes(options.sourceType) ? { maxPages: options.pageCount } : {}) };
+    const source = { sha256: reference.sha256, type: options.sourceType, bytes, mediaType: reference.mediaType, estimatedPages: options.pageCount, ...(officeSource(options.sourceType) ? { maxPages: options.pageCount } : {}) };
     invariant(!("sourceType" in reference) || options.sourceType === reference.sourceType && reference.sha256 === parent, "TENCENT_JOB_CONFLICT", "Tencent source differs from its document task");
     invariant("sourceType" in reference || reference.objectKey.startsWith(`practiq-agent/artifacts/${parent}/`), "TENCENT_JOB_CONFLICT", "Tencent source artifact belongs to another document");
     let record = this.client.job(taskId, key);
