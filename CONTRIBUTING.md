@@ -210,6 +210,10 @@ deliberate skips and failures. The [Embedded AI](.github/workflows/server.yml)
 and [App](.github/workflows/app.yml) workflows define commands and retained reports.
 App quality owns the shared npm dependency audit and builds the desktop runtime
 once through `test:tooling` before running the release-tool regressions.
+Locally, `npm --prefix app run check` builds the desktop runtime once and runs
+the tooling and desktop suites in sequence against that build. Use
+`test:tooling` or `test:desktop` when running one suite independently so it
+builds fresh output first.
 
 ## Submit a pull request
 
