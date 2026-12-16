@@ -5,7 +5,7 @@ import { validateImage } from "./media.js";
 
 import { MAX_CROPS, MAX_CROP_BYTES } from "./vision-crops.js";
 import { prepareCrops } from "./image-preparation.js";
-export { MAX_CROPS as MAX_OCR_PREVIEWS, MAX_CROP_BYTES as MAX_OCR_PREVIEW_BYTES } from "./vision-crops.js";
+export { MAX_CROP_BYTES as MAX_OCR_PREVIEW_BYTES } from "./vision-crops.js";
 /** Preview compression never changes the immutable source or its authoritative bounds. */
 export async function ocrPreviews(storage: AiStorage, page: StoredOcrPage, signal?: AbortSignal): Promise<NonNullable<StructuredInput["images"]>> {
   signal?.throwIfAborted();
