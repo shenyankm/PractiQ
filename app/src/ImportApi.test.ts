@@ -512,6 +512,36 @@ it("recovers a create after reload with its original request and options without
   expect(restored.pendingImports()).toEqual([]);
 });
 
+it.each([
+  ["import", "pendingImports", 1024 * 1024],
+  ["reparse", "pendingReparses", 4 * 1024 * 1024],
+  ["source-repair", "pendingSourceRepairs", 64 * 1024],
+  ["delete", "pendingDeletions", 64 * 1024],
+] as const)("preserves the %s recovery storage limit and empty-value policy", (kind, method, limit) => {
+  const client = new Client(), key = storageKey(`practiq-${kind}-intents-v1`);
+  const read = () => client[method]();
+  expect(read()).toEqual([]);
+  localStorage.setItem(key, "");
+  if (kind === "import") expect(read()).toEqual([]);
+  else expect(read).toThrow(ApiError);
+  const raw = "[]".padEnd(limit);
+  localStorage.setItem(key, raw);
+  expect(read()).toEqual([]);
+  localStorage.setItem(key, raw + " ");
+  expect(read).toThrow(expect.objectContaining({ code: "RECOVERY_STORAGE_UNAVAILABLE" }));
+  expect(localStorage.getItem(key)).toBe(raw + " ");
+});
+
+it("rejects case-only duplicate repair IDs without clearing either pending request", () => {
+  const client = new Client(), key = storageKey("practiq-source-repair-intents-v1");
+  const requestId = "aaaaaaaa-1111-4111-8111-111111111111";
+  const raw = JSON.stringify([{ threadId: taskId, requestId, expectedVersion: 1 },
+    { threadId: newTaskId, requestId: requestId.toUpperCase(), expectedVersion: 2 }]);
+  localStorage.setItem(key, raw);
+  expect(() => client.pendingSourceRepairs()).toThrow(expect.objectContaining({ code: "RECOVERY_STORAGE_UNAVAILABLE" }));
+  expect(localStorage.getItem(key)).toBe(raw);
+});
+
 it("recovers an uncertain reparse after reload and clears only its confirmed request", async () => {
   const fetcher = vi.fn(async (_path: string, _init: RequestInit): Promise<Response> => { throw new TypeError("lost receipt"); });
   vi.stubGlobal("fetch", fetcher);

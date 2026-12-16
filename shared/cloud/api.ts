@@ -1,6 +1,6 @@
 import { formatForExtension, officeSource, SOURCE_FORMATS } from "../source-formats";
 import { t } from "./i18n";
-import { storageScope, storageKey } from "./serviceStorage";
+import { readRecovery, storageScope, writeRecovery } from "./serviceStorage";
 import type { ArtifactReference, DocumentCorrections, DocumentCorrectionSave, DocumentReference, DocumentSourceType, DocumentTaskControl, DocumentTaskCreate, DocumentTaskDetail, DocumentTaskHead, DocumentTaskList, DocumentTaskReceipt, DocumentTaskReparse, DocumentTaskReview, DocumentReparseSelection, DocumentAnswerMatches, DocumentAnswerProposal, DocumentAnswerSource, DocumentUploadResponse, ImportCapabilities, ImportSettingsSnapshot } from "./contracts.generated";
 import { validPages, validReparseSelection } from "./importSelection";
 import { IMPORT_SOURCE_TYPES } from "./contracts.generated";
@@ -20,11 +20,17 @@ export type UploadStage = "hashing" | "uploading" | "starting";
 export type ReparseIntent = DocumentTaskReparse & { threadId: string };
 export type SourceRepairIntent = DesktopSourceRepairRequest & { threadId: string };
 const MIB = 1024 * 1024;
-const IMPORT_INTENTS = "practiq-import-intents-v1";
-const REPARSE_INTENTS = "practiq-reparse-intents-v1";
-const SOURCE_REPAIR_INTENTS = "practiq-source-repair-intents-v1";
-const DELETE_INTENTS = "practiq-delete-intents-v1";
+const IMPORT_INTENTS = { key: "practiq-import-intents-v1", maxLength: MIB, allowEmptyString: true };
+const REPARSE_INTENTS = { key: "practiq-reparse-intents-v1", maxLength: 4 * MIB };
+const SOURCE_REPAIR_INTENTS = { key: "practiq-source-repair-intents-v1", maxLength: 64 * 1024 };
+const DELETE_INTENTS = { key: "practiq-delete-intents-v1", maxLength: 64 * 1024 };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+function validTaskRequests(records: (SourceRepairIntent | ReparseIntent)[]) {
+  return records.every(record => record && typeof record.requestId === "string" && uuid.test(record.requestId)
+    && typeof record.threadId === "string" && uuid.test(record.threadId))
+    && new Set(records.map(record => record.requestId.toLowerCase())).size === records.length
+    && new Set(records.map(record => record.threadId.toLowerCase())).size === records.length;
+}
 export const MAX_FILES = 10;
 export const MAX_BANK_ZIP_BYTES = 300 * MIB;
 
@@ -267,18 +273,17 @@ export class Client {
   }
   pendingSourceRepairs(): SourceRepairIntent[] {
     try {
-      const raw = localStorage.getItem(storageKey(SOURCE_REPAIR_INTENTS, this.storageScope)); if (raw === null) return [];
-      if (raw.length > 64 * 1024) throw new Error(); const records: SourceRepairIntent[] = JSON.parse(raw);
-      if (!Array.isArray(records) || records.length > 50 || !records.every(record => record && Object.keys(record).sort().join() === "expectedVersion,requestId,threadId" && typeof record.threadId === "string" && uuid.test(record.threadId) && typeof record.requestId === "string" && uuid.test(record.requestId) && Number.isSafeInteger(record.expectedVersion) && record.expectedVersion >= 0) || new Set(records.map(record => record.requestId.toLowerCase())).size !== records.length || new Set(records.map(record => record.threadId.toLowerCase())).size !== records.length) throw new Error();
+      const records = readRecovery<SourceRepairIntent>(SOURCE_REPAIR_INTENTS, this.storageScope);
+      if (!validTaskRequests(records) || !records.every(record =>
+        Object.keys(record).sort().join() === "expectedVersion,requestId,threadId"
+        && Number.isSafeInteger(record.expectedVersion) && record.expectedVersion >= 0)) throw new Error();
       return records;
     } catch { throw new ApiError(t("无法读取原文修复恢复记录，请核对任务后再操作。"), "RECOVERY_STORAGE_UNAVAILABLE"); }
   }
   private saveSourceRepairs(records: SourceRepairIntent[]) {
     if (!this.active) throw new DOMException(t("请求已取消"), "AbortError");
-    try {
-      const bytes = JSON.stringify(records); if (records.length > 50 || bytes.length > 64 * 1024) throw new Error();
-      if (records.length) localStorage.setItem(storageKey(SOURCE_REPAIR_INTENTS, this.storageScope), bytes); else localStorage.removeItem(storageKey(SOURCE_REPAIR_INTENTS, this.storageScope));
-    } catch { throw new ApiError(t("无法保存原文修复恢复记录，本次操作未确认。"), "RECOVERY_STORAGE_UNAVAILABLE"); }
+    try { writeRecovery(SOURCE_REPAIR_INTENTS, this.storageScope, records); }
+    catch { throw new ApiError(t("无法保存原文修复恢复记录，本次操作未确认。"), "RECOVERY_STORAGE_UNAVAILABLE"); }
   }
   forgetSourceRepair(requestId: string) { this.saveSourceRepairs(this.pendingSourceRepairs().filter(record => record.requestId !== requestId)); }
   async retrySourceRepair(requestId: string) {
@@ -314,11 +319,8 @@ export class Client {
   preview(id: string, signal?: AbortSignal, includeResult = true) { return this.native?.documents ? this.document("preview", { threadId: id, includeResult }, signal) : this.json<DocumentTaskReview>(`/api/document-tasks/${encodeURIComponent(id)}/preview${includeResult ? "" : "?include_result=false"}`, undefined, signal); }
   pendingImports(): DocumentTaskCreate[] {
     try {
-      const raw = localStorage.getItem(storageKey(IMPORT_INTENTS, this.storageScope));
-      if (!raw) return [];
-      if (raw.length > 1024 * 1024) throw new Error();
-      const records: DocumentTaskCreate[] = JSON.parse(raw);
-      if (!Array.isArray(records) || records.length > 50 || !records.every(record => {
+      const records = readRecovery<DocumentTaskCreate>(IMPORT_INTENTS, this.storageScope);
+      if (!records.every(record => {
         const document = record?.document;
         return record && Object.keys(record).every(key => ["requestId", "document", "graphId", "failurePolicy", "deduplicateQuestions", "generateAnswers", "pages", "documentRole"].includes(key))
           && uuid.test(record.requestId) && record.graphId === "document_parser" && record.failurePolicy === "return_partial"
@@ -338,11 +340,8 @@ export class Client {
     }
   }
   private saveImports(records: DocumentTaskCreate[]) {
-    try {
-      if (records.length > 50 || JSON.stringify(records).length > 1024 * 1024) throw new Error();
-      if (records.length) localStorage.setItem(storageKey(IMPORT_INTENTS, this.storageScope), JSON.stringify(records));
-      else localStorage.removeItem(storageKey(IMPORT_INTENTS, this.storageScope));
-    } catch {
+    try { writeRecovery(IMPORT_INTENTS, this.storageScope, records); }
+    catch {
       throw new ApiError(t("无法保存原提交恢复记录。请检查浏览器存储并核对导入记录，勿重复提交。"), "RECOVERY_STORAGE_UNAVAILABLE");
     }
   }
@@ -350,7 +349,7 @@ export class Client {
     const request = this.pendingImports().find(record => record.requestId === requestId);
     if (!request) throw new ApiError(t("原提交恢复记录不存在，请先核对导入记录。"), "ACTION_UNAVAILABLE");
     const receipt = await this.receipt(request, () => this.native?.documents ? this.document("create", { value: request }) : this.post<Receipt>("/api/document-tasks", request));
-    this.saveImports(this.pendingImports().filter(record => record.requestId !== requestId));
+    this.forgetImport(requestId);
     return receipt;
   }
   forgetImport(requestId: string) { this.saveImports(this.pendingImports().filter(record => record.requestId !== requestId)); }
@@ -407,26 +406,18 @@ export class Client {
   }
   pendingReparses(): ReparseIntent[] {
     try {
-      const raw = localStorage.getItem(storageKey(REPARSE_INTENTS, this.storageScope));
-      if (raw === null) return [];
-      if (raw.length > 4 * 1024 * 1024) throw new Error();
-      const records: ReparseIntent[] = JSON.parse(raw);
-      if (!Array.isArray(records) || records.length > 50 || !records.every(record => record && Object.keys(record).every(k => ["requestId", "threadId", "selection"].includes(k)) && validReparseSelection(record.selection)
-        && typeof record.requestId === "string" && uuid.test(record.requestId)
-        && typeof record.threadId === "string" && uuid.test(record.threadId))
-        || new Set(records.map(record => record.requestId.toLowerCase())).size !== records.length
-        || new Set(records.map(record => record.threadId.toLowerCase())).size !== records.length) throw new Error();
+      const records = readRecovery<ReparseIntent>(REPARSE_INTENTS, this.storageScope);
+      if (!validTaskRequests(records) || !records.every(record =>
+        Object.keys(record).every(k => ["requestId", "threadId", "selection"].includes(k))
+        && validReparseSelection(record.selection))) throw new Error();
       return records;
     } catch {
       throw new ApiError(t("无法读取本机的重新解析恢复记录。请先核对导入记录并检查浏览器存储，勿重复提交。"), "RECOVERY_STORAGE_UNAVAILABLE");
     }
   }
   private saveReparses(records: ReparseIntent[]) {
-    try {
-      if (records.length > 50 || JSON.stringify(records).length > 4 * 1024 * 1024) throw new Error();
-      if (records.length) localStorage.setItem(storageKey(REPARSE_INTENTS, this.storageScope), JSON.stringify(records));
-      else localStorage.removeItem(storageKey(REPARSE_INTENTS, this.storageScope));
-    } catch {
+    try { writeRecovery(REPARSE_INTENTS, this.storageScope, records); }
+    catch {
       throw new ApiError(t("无法保存重新解析恢复记录。请检查浏览器存储并核对导入记录，勿重复提交。"), "RECOVERY_STORAGE_UNAVAILABLE");
     }
   }
@@ -435,7 +426,7 @@ export class Client {
     if (!request) throw new ApiError(t("重新解析恢复记录不存在，请先核对导入记录。"), "ACTION_UNAVAILABLE");
     const body = { requestId: request.requestId, ...(request.selection ? { selection: request.selection } : {}) };
     const receipt = await this.receipt(body, () => this.native?.documents ? this.document("reparse", { threadId: request.threadId, value: body }) : this.post<Receipt>(`/api/document-tasks/${encodeURIComponent(request.threadId)}/reparse`, body));
-    this.saveReparses(this.pendingReparses().filter(record => record.requestId !== requestId));
+    this.forgetReparse(requestId);
     return receipt;
   }
   forgetReparse(requestId: string) { this.saveReparses(this.pendingReparses().filter(record => record.requestId !== requestId)); }
@@ -452,14 +443,14 @@ export class Client {
   }
   pendingDeletions(): string[] {
     try {
-      const raw = localStorage.getItem(storageKey(DELETE_INTENTS, this.storageScope)); if (raw === null) return [];
-      if (raw.length > 64 * 1024) throw new Error(); const values: string[] = JSON.parse(raw);
-      if (!Array.isArray(values) || values.length > 50 || !values.every(value => typeof value === "string" && uuid.test(value) && value === value.toLowerCase()) || new Set(values).size !== values.length) throw new Error(); return values;
+      const values = readRecovery<string>(DELETE_INTENTS, this.storageScope);
+      if (!values.every(value => typeof value === "string" && uuid.test(value) && value === value.toLowerCase()) || new Set(values).size !== values.length) throw new Error();
+      return values;
     } catch { throw new ApiError(t("无法读取任务删除恢复记录，请核对任务后再操作。"), "RECOVERY_STORAGE_UNAVAILABLE"); }
   }
   private saveDeletions(values: string[]) {
     if (!this.active) throw new DOMException(t("请求已取消"), "AbortError");
-    try { if (values.length > 50) throw new Error(); if (values.length) localStorage.setItem(storageKey(DELETE_INTENTS, this.storageScope), JSON.stringify(values)); else localStorage.removeItem(storageKey(DELETE_INTENTS, this.storageScope)); }
+    try { writeRecovery(DELETE_INTENTS, this.storageScope, values); }
     catch { throw new ApiError(t("无法保存任务删除恢复记录，本次操作未确认。"), "RECOVERY_STORAGE_UNAVAILABLE"); }
   }
   forgetDeletion(id: string) { this.saveDeletions(this.pendingDeletions().filter(value => value !== id)); }
