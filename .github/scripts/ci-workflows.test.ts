@@ -27,8 +27,20 @@ test("default Make checks and installation use the single Node application", () 
     if (["install", "install-locked"].includes(target)) assert.match(result.stdout, /npm ci[\s\S]*npm run desktop:install/);
     if (["verify", "app-check"].includes(target)) assert.match(result.stdout, /node --test \.github\/scripts\/\*\.test\.ts[\s\S]*npm run check[\s\S]*npm run build/);
   }
-  for (const command of ["contracts:check", "check:packaging", "check:ui", "test:tooling", "test:desktop"]) assert.ok(project.scripts.check.includes(`npm run ${command}`), command);
+  assert.deepEqual(project.scripts.check.split(" && "), [
+    "npm run contracts:check", "npm run check:packaging", "npm run check:ui",
+    "npm run desktop:build", "npm run test:tooling:built", "npm run test:desktop:built",
+  ]);
   assert.doesNotMatch(project.scripts.check, /cargo|python|tauri/);
+});
+
+test("standalone suites build the runtime before using the same test commands as check", () => {
+  const { scripts } = JSON.parse(readFileSync(join(root, "app/package.json"), "utf8"));
+  for (const suite of ["test:tooling", "test:desktop"]) {
+    assert.equal(scripts[suite], `npm run desktop:build && npm run ${suite}:built --`);
+  }
+  assert.equal(scripts["test:tooling:built"], "node --test scripts/release*.test.ts");
+  assert.equal(scripts["test:desktop:built"], "vitest run --config desktop/vitest.config.ts --coverage");
 });
 
 test("desktop CI cannot restore the retired runtime chain or expose retained local state", () => {
@@ -137,7 +149,6 @@ test("stable protected gate names remain mandatory and common checks have one ow
   const commands = quality.steps.map((step: any) => step.run ?? "").join("\n");
   assert.doesNotMatch(commands, /npm run desktop:build/);
   assert.equal(commands.split("npm run test:tooling").length - 1, 1);
-  assert.ok(JSON.parse(readFileSync(join(root, "app/package.json"), "utf8")).scripts["test:tooling"].startsWith("npm run desktop:build && "));
   assert.ok(quality.steps.some((step: any) => step.run === "node --test .github/scripts/*.test.ts"));
   const mirror = quality.steps.find((step: any) => step.run?.includes("/etc/apt/apt-mirrors.txt"));
   assert.ok(mirror); assert.ok(new Set(mirror.run.match(/https:\/\/[a-z.]+\/ubuntu\//g)).size >= 2);
@@ -168,7 +179,6 @@ test("embedded AI uses Node without PostgreSQL, RabbitMQ or the retired Python r
   for (const key of ["statements", "lines", "functions"]) assert.ok(testConfig.coverage.thresholds[key] >= 90);
   assert.equal(testConfig.coverage.reportOnFailure, true);
   assert.ok(testConfig.coverage.thresholds.branches >= 85);
-  assert.ok(JSON.parse(readFileSync(join(root, "app/package.json"), "utf8")).scripts["test:desktop"].includes("--coverage"));
 });
 
 test("release checks and assembly use Node, full candidate history and embedded AI artifacts", () => {

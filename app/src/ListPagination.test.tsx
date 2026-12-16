@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "./App";
+import { useHistoryPage } from "./HistoryPage";
 import { api, type Bank, type SessionSummary } from "./api";
 
 vi.mock("./transport", () => ({
@@ -166,6 +167,37 @@ it("refreshes merge totals and clamps both lists after restoring a smaller backu
   await screen.findByText("Bank 0");
   expect(screen.queryByRole("navigation",{name:"题库分页"})).toBeNull();
 }, 30000);
+
+it("keeps the selected history filter and page on focus and ignores a late poll after a filter change", async () => {
+  const timed = { ...sessions[0], finishedAt: null, submittedAt: null, deadlineAt: 60_000 };
+  let finishPoll!: () => void;
+  vi.mocked(api).mockImplementation(async request => {
+    if (request.type !== "sessions_page") throw new Error("Unexpected request");
+    return { items: [timed], total: 31, offset: request.offset } as never;
+  });
+  const { result } = renderHook(() => useHistoryPage(true, 0));
+  await waitFor(() => expect(result.current.summaryLoading).toBe(false));
+  await act(async () => result.current.setFilter("active"));
+  await act(async () => result.current.setSessionOffset(30));
+  const request = { type: "sessions_page", filter: "active", offset: 30, limit: 30 };
+  expect(api).toHaveBeenLastCalledWith(request);
+  vi.mocked(api).mockRejectedValueOnce(new Error("Temporary poll failure"));
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(api).toHaveBeenLastCalledWith(request);
+  expect(result.current.summaryError).toBeNull();
+  expect(result.current.sessionPage.items).toEqual([timed]);
+
+  vi.mocked(api).mockImplementationOnce(() => new Promise(resolve => {
+    finishPoll = () => resolve({ items: [], total: 0, offset: 0 } as never);
+  }));
+  const before = vi.mocked(api).mock.calls.length;
+  act(() => { window.dispatchEvent(new Event("focus")); window.dispatchEvent(new Event("focus")); });
+  expect(api).toHaveBeenCalledTimes(before + 1);
+  await act(async () => result.current.setFilter("all"));
+  expect(api).toHaveBeenLastCalledWith({ type: "sessions_page", limit: 30, offset: 0 });
+  await act(async () => finishPoll());
+  expect(result.current.sessionPage.items).toEqual([timed]);
+});
 
 it("polls timed history only while the history page is visible", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
