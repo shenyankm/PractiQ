@@ -24,6 +24,6 @@ copyFileSync(examples, `${compiled}/resources/all-types.zip`);
 copyFileSync(new URL("./licenses/unicode-data.txt", import.meta.url), `${compiled}/resources/unicode-data.txt`);
 cpSync(new URL("./licenses/", import.meta.url), `${compiled}/resources/licenses`, { recursive: true });
 const sources = readdirSync(new URL("./", import.meta.url), { recursive: true, withFileTypes: true }).filter(entry => entry.isFile() && /\.(ts|cts|sql|json)$/.test(entry.name) && !entry.name.endsWith(".test.ts")).map(entry => `${entry.parentPath}/${entry.name}`);
-sources.push(pdfiumPath, fileURLToPath(examples), fileURLToPath(new URL("../../shared/listening.ts", import.meta.url)), fileURLToPath(new URL("../../shared/ai-contracts.json", import.meta.url)), `${root}/package-lock.json`);
+sources.push(pdfiumPath, fileURLToPath(examples), fileURLToPath(new URL("../../shared/listening.ts", import.meta.url)), fileURLToPath(new URL("../../shared/source-formats.ts", import.meta.url)), fileURLToPath(new URL("../../shared/ai-contracts.json", import.meta.url)), `${root}/package-lock.json`);
 const fingerprints = sources.sort().map(path => [relative(root, path), createHash("sha256").update(readFileSync(path)).digest("hex")]);
 writeFileSync(`${compiled}/execution-version.json`, JSON.stringify({ version: 1, sha256: createHash("sha256").update(JSON.stringify(fingerprints)).digest("hex") }));

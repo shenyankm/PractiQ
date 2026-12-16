@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync,
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import * as yazl from "yazl";
-import type { DocumentReference } from "../src/contracts.generated.js";
+import { IMPORT_SOURCE_TYPES, type DocumentReference } from "../src/contracts.generated.js";
 import { AiStorage, OFFICE_LIMIT, SOURCE_FORMATS, SOURCE_LIMIT, sourceFormat, sourceKey, sourceLimit } from "./ai-storage.js";
 import { SourceTickets } from "./source-tickets.js";
 import { hash } from "./assets.js";
@@ -84,6 +84,7 @@ it("rejects symlink source files and storage ancestors without touching external
 });
 
 it("retains all allowed formats, rejects new CSV sources, and preserves source-type byte limits", () => {
+  expect(new Set(Object.values(SOURCE_FORMATS).map(format => format.sourceType))).toEqual(new Set(IMPORT_SOURCE_TYPES));
   for (const extension of Object.keys(SOURCE_FORMATS)) expect(sourceFormat(`source.${extension.toUpperCase()}`)).toEqual(SOURCE_FORMATS[extension as keyof typeof SOURCE_FORMATS]);
   for (const name of ["source.csv", "../secret.txt", ".env", "x\ny.txt", "file.txt\0", "文".repeat(256) + ".txt"]) expect(() => sourceFormat(name)).toThrow();
   expect(sourceLimit("text")).toBe(SOURCE_LIMIT); expect(sourceLimit("xlsx")).toBe(OFFICE_LIMIT);

@@ -5,6 +5,7 @@ import { Assets } from "./assets.js";
 import { composite as isComposite, list } from "./question-contract.js";
 import { QuestionIndex, readQuestions, saveQuestionTree } from "./questions.js";
 import { readDiagnostics } from "./diagnostics.js";
+import { clampOffset, validatePage } from "./pagination.js";
 import { queryQuestions, type Query } from "./question-list.js";
 import { previewPaper } from "./paper.js";
 import { Sessions } from "./sessions.js";
@@ -43,10 +44,9 @@ export class PracticeStore {
       .all(...COMPOSITE_MODES).map(row => ({ id: String(row.id), title: String(row.title), count: Number(row.count) }));
   }
   banksPage(limit: number, offset: number): BankPage {
-    invariant(Number.isSafeInteger(limit) && limit >= 1 && limit <= 100 && Number.isSafeInteger(offset) && offset >= 0,
-      "LOCAL_FILTER_INVALID", "Invalid pagination");
+    validatePage(limit, offset);
     const total = Number(this.db.prepare("SELECT COUNT(*) AS count FROM banks").get()!.count);
-    offset = Math.min(offset, Math.floor(Math.max(0, total - 1) / limit) * limit);
+    offset = clampOffset(offset, limit, total);
     const items = this.db.prepare(`WITH page AS (SELECT * FROM banks ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?) SELECT b.id,b.title,b.description,b.created_at,COUNT(q.id) AS count FROM page b LEFT JOIN questions q ON q.bank_id=b.id AND (q.mode IS NULL OR q.mode NOT IN (${composite})) GROUP BY b.id ORDER BY b.created_at DESC,b.id DESC`)
       .all(limit, offset, ...COMPOSITE_MODES).map(row => ({ id: String(row.id), title: String(row.title), description: String(row.description), createdAt: Number(row.created_at), count: Number(row.count) }));
     return { items, total, offset };

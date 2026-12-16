@@ -1,3 +1,4 @@
+import { officeSource } from "../../shared/source-formats.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -153,7 +154,7 @@ export class DocumentTasks {
     validateContract("DocumentTaskCreate", input); const request = structuredClone(input) as DocumentTaskCreate; validateSourceReference(request.document);
     request.requestId = request.requestId.toLowerCase(); request.graphId ??= "document_parser"; request.failurePolicy ??= "return_partial"; request.documentRole ??= "questions"; request.pages = request.pages == null ? null : [...new Set(request.pages)].sort((a, b) => a - b); request.deduplicateQuestions ??= false; request.generateAnswers ??= false; request.officeMode ??= null; request.parentThreadId ??= null; request.reparseSelection ??= null;
     invariant(request.pages === null || request.pages.every(page => Number.isSafeInteger(page)), "SOURCE_SELECTION_INVALID", "Page numbers must be safe integers");
-    invariant(request.officeMode === null && !(request.pages && ["text", "markdown"].includes(request.document.sourceType)) && !(request.documentRole === "answers" && request.generateAnswers) && (!["doc", "docx", "ppt", "pptx", "xls", "xlsx"].includes(request.document.sourceType) || request.graphId === "document_parser"), "INVALID_REFERENCE", "Invalid document routing or import options");
+    invariant(request.officeMode === null && !(request.pages && ["text", "markdown"].includes(request.document.sourceType)) && !(request.documentRole === "answers" && request.generateAnswers) && (!officeSource(request.document.sourceType) || request.graphId === "document_parser"), "INVALID_REFERENCE", "Invalid document routing or import options");
     invariant(admission ? uuid(admission.id) && uuid(admission.parentId) && /^[a-f0-9]{64}$/.test(admission.originDigest) && request.parentThreadId === admission.parentId && Boolean(request.reparseSelection) === Boolean(admission.outputs) : request.parentThreadId === null && request.reparseSelection === null, "ACTION_UNAVAILABLE", "Selective reparse requires a verified source checkpoint");
     const digest = hash(canonical(request)), operationDigest = admission?.originDigest ?? digest, saved = this.replay(request.requestId, operationDigest); if (saved) return saved;
     invariant("secrets" in config, "MODEL_NOT_CONFIGURED", "New document work requires its credential snapshot");

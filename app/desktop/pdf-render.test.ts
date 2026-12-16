@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import sharp from "sharp";
 import { PDFiumModule } from "@hyzyla/pdfium";
 import { boundWasmMemory } from "./wasm-memory.js";
-import { PDF_RENDER_LIMITS, renderPdf } from "./pdf-render.js";
+import { PDF_RENDER_LIMITS, pdfEngineIdentity, renderPdf } from "./pdf-render.js";
 
 function pdf(pages: { width: number; height: number; rotate?: number; content?: string }[]): Buffer {
   const objects = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, index) => `${3 + index * 2} 0 R`).join(" ")}] >>`];
@@ -18,6 +18,7 @@ describe("bounded PDFium normalization", () => {
   it.each([{ width: 200, height: 100 }, { width: 200.25, height: 100.75 }, { width: 200, height: 100, rotate: 90 }, { width: 200, height: 100, rotate: 180 }, { width: 200, height: 100, rotate: 270 }])("retains 200 dpi page geometry: %j", async page => {
     const result = await renderPdf(pdf([page]), signal()), rotated = page.rotate === 90 || page.rotate === 270;
     const expected = { width: Math.ceil((rotated ? page.height : page.width) * 200 / 72), height: Math.ceil((rotated ? page.width : page.height) * 200 / 72) };
+    expect(result.engine).toEqual(pdfEngineIdentity());
     expect(result.dimensions).toEqual([expected]); expect(await sharp(result.images[0]).metadata()).toMatchObject({ ...expected, format: "png", channels: 3 });
     const pixels = await sharp(result.images[0]).raw().toBuffer(); expect(pixels.some(value => value === 0)).toBe(true); expect(pixels.some(value => value === 255)).toBe(true);
     expect(result.engine).toMatchObject({ version: 1, packageVersion: "3.0.0", policy: PDF_RENDER_LIMITS }); expect(result.engine.fontsSha256).toMatch(/^[a-f0-9]{64}$/);

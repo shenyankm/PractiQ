@@ -1,3 +1,4 @@
+import { officeSource } from "../../shared/source-formats.js";
 import type { ArtifactReference, DocumentReference } from "../src/contracts.generated.js";
 import { AiStorage } from "./ai-storage.js";
 import { hash } from "./assets.js";
@@ -14,8 +15,6 @@ import type { RecognizedText, TextInputLimits } from "./text-documents.js";
 import { PAGE_SELECTION_WARNING, sourceIndexes } from "./source-selection.js";
 import { tencentInputLimit } from "./tencent.js";
 
-export const OFFICE_SOURCES = ["doc", "docx", "ppt", "pptx", "xls", "xlsx"] as const;
-export const officeSource = (type: string): type is typeof OFFICE_SOURCES[number] => (OFFICE_SOURCES as readonly string[]).includes(type);
 export interface OfficePart { reference: ArtifactReference; preparation: "visible_excel_sheets" | "visible_powerpoint_slides" }
 interface OfficePlan { version: 2; taskId: string; source: DocumentReference; policy: TextInputLimits; executionFingerprint: string; submission: ArtifactReference | DocumentReference; sheets: string[]; slides: string[]; preparation: OfficePart["preparation"] | null }
 export type RecognizedOffice = Omit<RecognizedText, "version" | "inputParts"> & { version: 3; inputParts: OfficePart[]; pageRefs: ArtifactReference[]; prepareManifest: ArtifactReference };

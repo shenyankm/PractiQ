@@ -7,7 +7,7 @@ import { invariant } from "./errors.js";
 import { paperDigest, selectedRows } from "./paper.js";
 import { answerComplete, answerSourceConflict, canInteract, composite, grade, hasAnswer, list, object, text, validateAttempt } from "./question-contract.js";
 import { canonical, freeze, QuestionIndex, readQuestions, thaw } from "./questions.js";
-import { validatePage } from "./question-list.js";
+import { clampOffset, validatePage } from "./pagination.js";
 import { redactSnapshot } from "./redaction.js";
 import { SessionClock } from "./session-clock.js";
 import { listeningAddress } from "../../shared/listening.js";
@@ -269,7 +269,7 @@ export class Sessions {
     invariant(Object.hasOwn(conditions, filter), "LOCAL_FILTER_INVALID", "Invalid session filter"); this.expire();
     const condition = conditions[filter];
     const total = Number(this.db.prepare(`SELECT COUNT(*) AS total FROM sessions s WHERE ${condition} AND EXISTS(SELECT 1 FROM attempts a WHERE a.session_id=s.id)`).get()!.total);
-    offset = Math.min(offset, Math.floor(Math.max(0, total - 1) / limit) * limit);
+    offset = clampOffset(offset, limit, total);
     const sql = `WITH page AS (SELECT * FROM sessions s WHERE ${condition} AND EXISTS(SELECT 1 FROM attempts a WHERE a.session_id=s.id) ORDER BY COALESCE(last_active_at,created_at) DESC,id DESC LIMIT ?1 OFFSET ?2) SELECT s.id,s.bank_title,s.created_at,s.finished_at,COUNT(*),SUM(a.submitted_at IS NOT NULL),SUM(CASE WHEN a.max_cents IS NOT NULL THEN a.earned_cents=a.max_cents ELSE a.result=1 END),SUM(CASE WHEN a.max_cents IS NOT NULL THEN a.earned_cents IS NOT NULL ELSE a.result IS NOT NULL END),SUM(a.skipped),SUM(a.elapsed_ms),SUM(a.grade_kind='self'),SUM(a.grade_kind='auto'),s.kind,s.submitted_at,SUM(a.max_cents),SUM(a.earned_cents),SUM(a.max_cents IS NOT NULL AND a.earned_cents IS NULL),s.deadline_at,COALESCE(s.last_active_at,s.created_at) FROM page s JOIN attempts a ON a.session_id=s.id GROUP BY s.id ORDER BY COALESCE(s.last_active_at,s.created_at) DESC,s.id DESC`;
     const items = [...sqlRows(this.db, sql, [limit, offset])].map(row => ({ id: String(row[0]), title: String(row[1]), createdAt: Number(row[2]), finishedAt: nullableNumber(row[3]), count: Number(row[4]), answered: Number(row[5]), correct: Number(row[6] ?? 0), graded: Number(row[7]), skipped: Number(row[8]), elapsedMs: Number(row[9]), selfGraded: Number(row[10]), autoGraded: Number(row[11]), kind: row[12], submittedAt: nullableNumber(row[13]), totalCents: nullableNumber(row[14]), earnedCents: nullableNumber(row[15]), pendingGrades: Number(row[16]), deadlineAt: nullableNumber(row[17]), lastActiveAt: Number(row[18]) })) as SessionSummary[];
     for (const session of items) {

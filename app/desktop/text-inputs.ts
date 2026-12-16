@@ -1,3 +1,4 @@
+import { officeSource } from "../../shared/source-formats.js";
 import type { ArtifactReference } from "../src/contracts.generated.js";
 import { AiStorage } from "./ai-storage.js";
 import { hash } from "./assets.js";
@@ -12,7 +13,7 @@ import { canonical } from "./questions.js";
 import { validateSourceContext, type SourceFieldContext } from "./source-fields.js";
 import type { RecognizedText } from "./text-documents.js";
 import type { RecognizedRaster } from "./raster-documents.js";
-import { officeSource, type RecognizedOffice } from "./office-documents.js";
+import type { RecognizedOffice } from "./office-documents.js";
 import type { UnitIdentity } from "./unit-results.js";
 
 export function readRecognizedText(storage: AiStorage, context: DocumentStageContext) {

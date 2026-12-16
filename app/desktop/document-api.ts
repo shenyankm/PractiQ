@@ -1,3 +1,4 @@
+import { IMPORT_SOURCE_TYPES } from "../src/contracts.generated.js";
 import type { ArtifactReference, DesktopBankZipReceipt, DesktopCostPreferences, DesktopDocumentBankSelection, DesktopDocumentReply, DesktopDocumentRequest, DesktopSourceRepairRequest, DocumentTaskDetail, DocumentTaskReview, ReviewUnit } from "../src/contracts.generated.js";
 import { completedDetail } from "./completed-result.js";
 import { AiDatabase } from "./ai-database.js";
@@ -85,7 +86,7 @@ export class DocumentApi {
       case "answer_proposal": reply = { type: "answer_proposal", value: this.revisions.proposal(command.threadId, command.checkpointId, command.questionIndex, command.answerSource) }; break;
       case "capabilities": {
         const configured = "secrets" in config ? Object.fromEntries(Object.entries(config.secrets).map(([key, value]) => [key, Boolean(value)])) : config.configured;
-        reply = { type: "capabilities", value: { sourceTypes: ["image", "text", "markdown", "pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx"], sourceMaxBytes: 150 * 1024 * 1024, officeSourceMaxBytes: (config.preferences.tencentCos.enabled ? 25 : 8) * 1024 * 1024, officeAvailable: true, officeModes: [], modelConfigured: Boolean(configured.modelApiKey && config.preferences.model.baseUrl && config.preferences.model.modelId), parserConfigured: Boolean(configured.tencentSecretId && configured.tencentSecretKey), parserInputMaxBytes: (config.preferences.tencentCos.enabled ? 150 : 8) * 1024 * 1024, modelBudget: { limit: config.preferences.maxCalls, unitCalls: 4, contextUnitCalls: 8 } } }; break;
+        reply = { type: "capabilities", value: { sourceTypes: [...IMPORT_SOURCE_TYPES], sourceMaxBytes: 150 * 1024 * 1024, officeSourceMaxBytes: (config.preferences.tencentCos.enabled ? 25 : 8) * 1024 * 1024, officeAvailable: true, officeModes: [], modelConfigured: Boolean(configured.modelApiKey && config.preferences.model.baseUrl && config.preferences.model.modelId), parserConfigured: Boolean(configured.tencentSecretId && configured.tencentSecretKey), parserInputMaxBytes: (config.preferences.tencentCos.enabled ? 150 : 8) * 1024 * 1024, modelBudget: { limit: config.preferences.maxCalls, unitCalls: 4, contextUnitCalls: 8 } } }; break;
       }
       case "import_settings": reply = { type: "import_settings", value: { revision: config.revision, settings: config.preferences.import } }; break;
       case "save_import_settings": throw new AppError("ACTION_UNAVAILABLE", "AI settings belong to the main process");

@@ -176,6 +176,7 @@ describe("source selection and bounded upload", () => {
     expect(fileFormat(new File(["x"], "a.JPEG"))).toEqual({ sourceType: "image", mediaType: "image/jpeg" });
     expect(fileFormat(new File(["x"], "a.md"))).toEqual({ sourceType: "markdown", mediaType: "text/markdown" });
     expect(fileFormat(new File(["x"], "a.pptx"))).toEqual({ sourceType: "pptx", mediaType: "application/vnd.openxmlformats-officedocument.presentationml.presentation" });
+    expect(() => fileFormat(new File(["x"], "a.constructor"))).toThrow(ApiError);
     expect(() => fileFormat(new File(["x"], "a.csv"))).toThrow(ApiError);
     expect(() => fileFormat(new File(["x"], "a.exe"))).toThrow(ApiError);
     expect(() => fileFormat(new File(["x"], `${"a".repeat(256)}.txt`))).toThrow(ApiError);

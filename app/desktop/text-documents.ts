@@ -1,3 +1,4 @@
+import { officeSource } from "../../shared/source-formats.js";
 import type { ArtifactReference, DocumentReference } from "../src/contracts.generated.js";
 import { AiStorage } from "./ai-storage.js";
 import { hash } from "./assets.js";
@@ -12,7 +13,7 @@ import { jsonSize, type TencentPage } from "./tencent-bundle.js";
 import { TencentResults } from "./tencent-results.js";
 import { ChunkInputs } from "./chunk-inputs.js";
 import { RasterDocuments } from "./raster-documents.js";
-import { OfficeDocuments, officeSource } from "./office-documents.js";
+import { OfficeDocuments } from "./office-documents.js";
 
 export interface TextInputLimits { inputBytes: number; maxParts: number; maxChars: number }
 const defaults: TextInputLimits = { inputBytes: TENCENT_BASE64_LIMIT, maxParts: 300, maxChars: 2_000_000 };

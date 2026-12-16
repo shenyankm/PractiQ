@@ -3,21 +3,21 @@ import { sqlRows as arrays } from "./database.js";
 import type { QuestionPage, QuestionStats, QuestionSummary } from "../src/api.js";
 import { contractSource } from "./contract-source.js";
 import { invariant } from "./errors.js";
+import { clampOffset, validatePage } from "./pagination.js";
 import { ROOT_METADATA, ROOT_SUMMARIES, SEARCH_BASE, SEARCH_DETAILS, SEARCH_VISUAL_ROOTS, SEARCH_VISUALS } from "./question-queries.js";
 
 export interface Query { bank_ids: string[]; search: string; mode: string; filter: string }
 const composite = contractSource.metadata.compositeModes.map(mode => `'${mode}'`).join(",");
-export function validatePage(limit: number, offset: number): void {
-  invariant(Number.isSafeInteger(limit) && limit >= 1 && limit <= 100 && Number.isSafeInteger(offset) && offset >= 0, "LOCAL_FILTER_INVALID", "Invalid pagination");
-}
-export function validateFilter(query: Query): void {
+function validateFilter(query: Query): void {
   invariant(query.bank_ids.length <= 1000 && query.bank_ids.every(id => typeof id === "string") && Buffer.byteLength(query.mode) <= 256 && ["", "wrong", "favorite", "unattempted", "review"].includes(query.filter), "LOCAL_FILTER_INVALID", "Invalid question filter");
   const modes = query.mode ? query.mode.split(",") : [];
   invariant(new Set(modes).size === modes.length && modes.every(mode => mode && contractSource.metadata.filterModes.includes(mode)), "LOCAL_FILTER_INVALID", "Invalid question type filter");
 }
-export function matchingRoots(db: DatabaseSync, query: Query, page?: { limit: number; offset: number }): { ids: string[]; total: number; offset: number } {
+export function matchingRoots(db: DatabaseSync, query: Query, requested?: { limit: number; offset: number }, includeStats = false) {
   validateFilter(query);
-  if (page) validatePage(page.limit, page.offset);
+  if (requested) validatePage(requested.limit, requested.offset);
+  // Search and statistics need the full set of roots before pagination.
+  const page = !query.search && !query.filter && !includeStats ? requested : undefined;
   const scope = query.bank_ids.length ? "q.bank_id IN (SELECT value FROM json_each(?1))" : "?1='[]'";
   const from = page ? "banks b CROSS JOIN questions q ON q.bank_id=b.id" : "questions q JOIN banks b ON b.id=q.bank_id";
   const skipKind = page && !query.mode;
@@ -38,10 +38,10 @@ export function matchingRoots(db: DatabaseSync, query: Query, page?: { limit: nu
   const bindings: SQLInputValue[] = [JSON.stringify(query.bank_ids), JSON.stringify(query.mode.split(",").filter(Boolean)), query.filter];
   const countBindings = filtered ? 3 : skipKind ? 1 : 2;
   const total = page ? Number(db.prepare(`SELECT COUNT(*) AS total FROM (${sql})`).get(...bindings.slice(0, countBindings))!.total) : 0;
-  const offset = page ? Math.min(page.offset, Math.floor(Math.max(0, total - 1) / page.limit) * page.limit) : 0;
+  const offset = page ? clampOffset(page.offset, page.limit, total) : 0;
   const ids = db.prepare(`${sql} ORDER BY b.created_at DESC,q.position,q.id${page ? " LIMIT ?4 OFFSET ?5" : ""}`)
     .all(...(page ? [...bindings, page.limit, offset] : bindings.slice(0, filtered ? 3 : 2))).map(row => String(row.id));
-  return { ids, total: page ? total : ids.length, offset };
+  return { ids, total: page ? total : ids.length, offset, paginated: !!page };
 }
 function containsText(value: unknown, search: string): boolean {
   if (typeof value === "string") return value.toLowerCase().includes(search);
@@ -103,10 +103,7 @@ export function summaries(db: DatabaseSync, roots: string[]): QuestionSummary[] 
   })) as QuestionSummary[];
 }
 export function queryQuestions(db: DatabaseSync, query: Query, page?: { limit: number; offset: number }, includeStats = false): QuestionPage | QuestionStats {
-  validateFilter(query);
-  if (page) validatePage(page.limit, page.offset);
-  const sqlPage = !query.search && !query.filter && page && !includeStats ? page : undefined;
-  const matched = matchingRoots(db, query, sqlPage);
+  const matched = matchingRoots(db, query, page, includeStats);
   let ids = query.search ? searchRoots(db, matched.ids, query) : matched.ids;
   const total = query.search ? ids.length : matched.total;
   let stats: QuestionStats | undefined;
@@ -116,7 +113,7 @@ export function queryQuestions(db: DatabaseSync, query: Query, page?: { limit: n
     stats = { count: metadata.reduce((sum, item) => sum + item.weight, 0), types, feasibleCounts: feasibleCounts(metadata.map(item => item.weight)) };
   }
   if (!page) return stats!;
-  const offset = Math.min(page.offset, Math.floor(Math.max(0, total - 1) / page.limit) * page.limit);
-  if (!sqlPage) ids = ids.slice(offset, offset + page.limit);
+  const offset = matched.paginated ? matched.offset : clampOffset(page.offset, page.limit, total);
+  if (!matched.paginated) ids = ids.slice(offset, offset + page.limit);
   return { items: summaries(db, ids), total, offset, ...(stats ? { stats } : {}) };
 }
