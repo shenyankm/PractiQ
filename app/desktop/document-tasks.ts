@@ -1,8 +1,6 @@
 import { officeSource } from "../../shared/source-formats.js";
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import type { ArtifactReference, DocumentParseResult, DocumentProcessing, DocumentTaskControl, DocumentTaskCreate, DocumentTaskDetail, DocumentTaskHead, DocumentTaskList, DocumentTaskReceipt, FailedUnit, ImportSettings, TaskProgress, UnitFailure } from "../src/contracts.generated.js";
 import { AiDatabase } from "./ai-database.js";
 import type { AiSettingsView, AiSnapshot } from "./ai-settings.js";
@@ -13,7 +11,7 @@ import { transaction } from "./database.js";
 import { parseJson, validateParsedDocument, validateProcessing } from "./document-contract.js";
 import { AppError, invariant } from "./errors.js";
 import { unreadableDetail, unreadableEvidence } from "./document-diagnostics.js";
-import { regularFileExists, syncDirectory } from "./filesystem.js";
+import { openExecutionDatabase } from "./execution-database.js";
 import { object } from "./question-contract.js";
 import { canonical } from "./questions.js";
 import type { SqliteStore } from "./graph-store.js";
@@ -78,18 +76,7 @@ export class DocumentTasks {
   }
   bindStore(store: SqliteStore): void { invariant(!this.executionStore || this.executionStore === store, "EXECUTION_STORE_REQUIRED", "Document runtime must retain its execution Store"); this.executionStore = store; }
   constructor(readonly directory: string, readonly storage: AiStorage, readonly calls: AiDatabase) {
-    mkdirSync(directory, { recursive: true, mode: 0o700 }); const path = join(directory, "document-tasks-v1.sqlite"), expected = new DatabaseSync(":memory:"); expected.exec(schema);
-    const definitions = (db: DatabaseSync) => canonical(db.prepare("SELECT type,name,sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY name").all());
-    const validate = (db: DatabaseSync) => invariant(db.prepare("PRAGMA user_version").get()?.user_version === 1 && definitions(db) === definitions(expected), "LOCAL_BACKUP_SCHEMA_UNSUPPORTED", "Unsupported document task database; existing data remains unchanged");
-    try {
-      if (regularFileExists(path)) { const candidate = new DatabaseSync(path, { readOnly: true }); try { candidate.exec("PRAGMA trusted_schema=OFF"); if (candidate.prepare("PRAGMA user_version").get()?.user_version !== 0 || candidate.prepare("SELECT count(*) AS n FROM sqlite_master").get()?.n !== 0) validate(candidate); } finally { candidate.close(); } }
-      this.db = new DatabaseSync(path);
-      try {
-        this.db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000");
-        if (this.db.prepare("PRAGMA user_version").get()?.user_version === 0) { invariant(this.db.prepare("SELECT count(*) AS n FROM sqlite_master").get()?.n === 0, "LOCAL_BACKUP_SCHEMA_UNSUPPORTED", "Cannot initialize a nonempty task database"); transaction(this.db, () => this.db.exec(schema)); }
-        validate(this.db); this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL"); syncDirectory(directory);
-      } catch (error) { this.db.close(); throw error; }
-    } finally { expected.close(); }
+    this.db = openExecutionDatabase(directory, { file: "document-tasks-v1.sqlite", schema, name: "document task database", initName: "task database", foreignKeys: true });
   }
   close(): void { this.db.close(); }
   private readRecord(id: string): DocumentRecord {
