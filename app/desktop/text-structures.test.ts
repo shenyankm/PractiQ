@@ -177,3 +177,21 @@ it("recovers the rejection-to-result storage gap without replaying successful mo
   task = await f.resume(); expect(f.tasks.detail(task.id, f.config)).toMatchObject({ state: "COMPLETED", status: "PARTIAL", failures: [{ index: 1, code: "OUTPUT_INVALID" }] }); expect(f.http).toHaveBeenCalledTimes(2);
   expect(f.tasks.result(task)!.questions.map(question => question.stem)).toEqual(["First?"]);
 });
+
+it.each(["extra field", "future round", "changed digest", "missing artifact"])("blocks publication of a mismatched text manifest: %s", async mismatch => {
+  const f = await setup(), assembler = new TextAssembler(f.storage);
+  f.runtime.stages.assemble = async context => {
+    const { task } = context, stage = task.outputs.structure!, structured = manifest(f), unit = structured.units[0];
+    if (mismatch === "extra field") Object.assign(structured, { recognitionManifest: structured.chunkManifest });
+    if (mismatch === "future round") unit.round = task.retry + 1;
+    if (mismatch === "changed digest") unit.inputDigest = hash("different fragment");
+    const altered = await f.storage.putArtifact(Buffer.from(JSON.stringify(structured)), task.input.document.sha256, "structured-text", 0, "application/json");
+    const artifacts = stage.artifacts.filter(item => mismatch !== "missing artifact" || item.objectKey !== unit.resultRef!.objectKey);
+    task.outputs.structure = { ...stage, manifest: altered, artifacts: [...artifacts, altered] };
+    return assembler.assemble(context);
+  };
+  const task = await f.run();
+  expect(task).toMatchObject({ state: "FAILED", failedStage: "assemble", errorCode: mismatch === "missing artifact" ? "INVALID_REFERENCE" : "UNIT_RESULT_INVALID" });
+  expect(f.tasks.result(task)).toBeNull();
+  expect(f.http).toHaveBeenCalledTimes(3);
+});

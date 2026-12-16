@@ -182,3 +182,17 @@ it.each(["bbox", "imageRef", "questionIndexes"])("rejects a forged cached %s eve
   });
   const task = await f.run(); expect(task.errorCode).toBe("UNIT_RESULT_INVALID"); expect(f.tasks.result(task)).toBeNull(); expect(f.http).toHaveBeenCalledTimes(1);
 });
+
+it("reports an unverified crop separately from a successful page parse", async () => {
+  const f = await setup([page(0, "1. Alpha?")]), primary = f.pages[0];
+  if ("failed" in primary) throw new Error();
+  primary.figures = [{ elementIndex: 7, kind: "image", bbox: null, imageMember: null }];
+  f.provider.alter = (_index, _context, value) => ({ ...value, figures: [{ elementIndex: 7, description: "Source figure", questionIndexes: [0] }] });
+  f.stages.assemble.mockImplementation(context => new TextAssembler(f.storage).assemble(context));
+  const task = await f.run();
+  expect(task.outputs.assemble).toMatchObject({
+    status: "PARTIAL", failures: [{ stage: "visual_crop", code: "CROP_UNVERIFIED" }],
+    progress: { visuals: { total: 1, succeeded: 1, failed: 0, remaining: 0 } },
+  });
+  expect(f.http).toHaveBeenCalledTimes(1);
+});

@@ -6,7 +6,6 @@ import { mergeChunks } from "./merge-chunks.js";
 import { parsedAnswerSourceConflict } from "./question-contract.js";
 import type { ChunkSpan } from "./source-chunks.js";
 import { SourceText } from "./source-text.js";
-export { UnitMergeConflict as TextMergeConflict } from "./assembly-finish.js";
 export type TextAssemblyUnit = AssemblyUnit;
 
 /** Mutates only loaded unit copies; original unit artifacts and receipts stay immutable. */
